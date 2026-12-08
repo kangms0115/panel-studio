@@ -116,8 +116,8 @@ const lum=h=>{const c=hex2rgb(h).map(v=>{v/=255;return v<=0.03928?v/12.92:Math.p
 const contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 function rngFrom(str){let h=1779033703^str.length;for(let i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19;}return mulberry32(h>>>0);}
-const PAPER_MM={A1:{portrait:[594,841],landscape:[841,594]},A0:{portrait:[841,1189],landscape:[1189,841]}};
-const FK={A1:1,A0:841/594}; /* physical mm per design mm: the board is always laid out on A1-sized design units, A0 scales it uniformly */
+const PAPER_MM={A1:{portrait:[594,841],landscape:[841,594]},A0:{portrait:[841,1189],landscape:[1189,841]},custom:{portrait:[600,900],landscape:[600,900]}}; /* custom: user-entered mm, both slots identical */
+const FK={A1:1,A0:841/594,custom:900/841}; /* physical mm per design mm: the board is always laid out on A1-sized design units, A0 scales it uniformly */
 const dims=(o,p)=>{const m=PAPER_MM[p||'A1'][o],f=FK[p||'A1'];return f===1?[m[0],m[1]]:[m[0]/f,m[1]/f];};
 const PT=25.4/72; /* mm per pt */
 /* ---- drawing images: non-destructive trim + true scale ---- */
@@ -354,7 +354,11 @@ function boxRect(b,gap,A,tg,gi,ig){ /* gi: sides touching a box of the same grou
 }
 const hasTitle=(b,S)=>!!S.showCaps&&((b.type==='image'&&b.cshow!==false&&(b.ctitle||'').trim())||(b.type==='text'&&(b.title||'').trim()));
 const OV={north:{w:34,h:38},scale:{w:116,h:30},title:{w:200,h:92}};
-function ovRect(o,W,H){return {x:clamp(o.x*W,0,Math.max(0,W-o.w)),y:clamp(o.y*H,0,Math.max(0,H-o.h)),w:o.w,h:o.h};}
+function scaleBar(den,fk){ /* 1:den, real paper length -> design mm. step(m) chosen so a segment is ~12-35 design mm */
+  const mmPerM=1000/Math.max(1,den)/fk, STEPS=[0.5,1,2,5,10,20,25,50,100,200,500,1000];
+  const step=STEPS.find(m=>m*mmPerM>=12)||STEPS[STEPS.length-1];
+  return {step,seg:step*mmPerM};}
+function ovRect(o,W,H,fk){const w=o.kind==='scale'?scaleBar(o.den||200,fk||1).seg*4+28:o.w;return {x:clamp(o.x*W,0,Math.max(0,W-w)),y:clamp(o.y*H,0,Math.max(0,H-o.h)),w,h:o.h};}
 
 function sectionTitle(items,r,title,th){
   const t=(title||'').trim();
@@ -400,19 +404,20 @@ function titleBlock(items,b,r,th,S,asOverlay){
 }
 function drawOverlay(items,o,r,th,S){
   if(o.kind==='title')return titleBlock(items,o,r,th,S,true);
-  items.push(rc(r,{fill:th.bg,op:0.94,stroke:th.line,sw:0.6}));
   if(o.kind==='north'){
-    const cx=r.x+r.w/2,cy=r.y+r.h*0.64,rr=Math.min(r.w,r.h)*0.27;
-    items.push(txt(cx,r.y+r.h*0.22,'N',r.w*0.19,{c:th.text,f:'disp',w:700,a:'middle'}));
+    const cx=r.x+r.w/2,cy=r.y+r.h*0.64,rr=Math.min(r.w,r.h)*0.27,ang=(o.rot||0)*Math.PI/180,sn=Math.sin(ang),cs=Math.cos(ang);
+    const R=(x,y)=>{const dx=x-cx,dy=y-cy;return [cx+dx*cs-dy*sn,cy+dx*sn+dy*cs];};
+    const nt=R(cx,cy-rr*1.15-r.h*0.2); /* 'N' follows the needle tip, stays upright */
+    items.push(txt(nt[0],nt[1]+r.w*0.19*0.35,'N',r.w*0.19,{c:th.text,f:'disp',w:700,a:'middle'}));
     items.push({k:'circle',cx,cy,r:rr,stroke:th.text,sw:0.7});
-    items.push({k:'poly',pts:[[cx,cy-rr*1.15],[cx-rr*0.55,cy+rr*0.85],[cx,cy+rr*0.45]],fill:th.text,stroke:th.text,sw:0.5});
-    items.push({k:'poly',pts:[[cx,cy-rr*1.15],[cx+rr*0.55,cy+rr*0.85],[cx,cy+rr*0.45]],fill:th.bg,stroke:th.text,sw:0.7});
+    items.push({k:'poly',pts:[R(cx,cy-rr*1.15),R(cx-rr*0.55,cy+rr*0.85),R(cx,cy+rr*0.45)],fill:th.text,stroke:th.text,sw:0.5});
+    items.push({k:'poly',pts:[R(cx,cy-rr*1.15),R(cx+rr*0.55,cy+rr*0.85),R(cx,cy+rr*0.45)],stroke:th.text,sw:0.7});
   }else{
-    const den=o.den||200,seg=25,x0=r.x+(r.w-seg*4)/2,by=r.y+r.h*0.56,bh=2.4;
+    const den=o.den||200,{step,seg}=scaleBar(den,S.fk||1),x0=r.x+(r.w-seg*4)/2,by=r.y+r.h*0.56,bh=2.4;
     items.push(txt(x0,r.y+r.h*0.3,'SCALE 1:'+den,2.9,{c:th.text,f:'disp',w:700,ls:0.12}));
-    for(let i=0;i<4;i++)items.push(rc({x:x0+i*seg,y:by,w:seg,h:bh},{fill:i%2===0?th.text:th.bg,stroke:th.text,sw:0.5}));
+    for(let i=0;i<4;i++)items.push(rc({x:x0+i*seg,y:by,w:seg,h:bh},{fill:i%2===0?th.text:null,stroke:th.text,sw:0.5}));
     for(let i=0;i<=4;i++){
-      const v=Math.round(i*seg*den/1000*10)/10;
+      const v=Math.round(i*step*100)/100;
       items.push(txt(x0+i*seg,by+bh+3.8,i===4?v+' m':String(v),2.8,{c:th.text,f:'disp',w:500,a:'middle'}));
     }
   }
@@ -493,7 +498,7 @@ function buildScene(S){
   });
   S={...S,G};
   S.boxes.forEach(b=>{const r=rmap[b.id];rects[b.id]=r;const e=drawBox(items,b,r,th,S,rects);if(e)rects['eff:'+b.id]=e;});
-  S.overlays.forEach(o=>{const r=ovRect(o,W,H);rects[o.id]=r;const e=drawOverlay(items,o,r,th,S);if(e)rects['eff:'+o.id]=e;});
+  S.overlays.forEach(o=>{const r=ovRect(o,W,H,S.fk);rects[o.id]=r;const e=drawOverlay(items,o,r,th,S);if(e)rects['eff:'+o.id]=e;});
   (S.texts||[]).forEach(t=>{
     const st=t.st,lh=st.size*1.4,lines=wrapRich(t.text,t.w,st.size,st.bold?700:400,st.font);
     rects[t.id]={x:t.x,y:t.y,w:t.w,h:Math.max(1,lines.length)*lh};
@@ -793,6 +798,7 @@ function App(){
   const [tab,setTab]=useState('presets');
   const [orient,setOrient]=useState('portrait');
   const [paper,setPaper]=useState('A1');
+  const [cust,setCust]=useState({w:600,h:900});
   const [texts,setTexts]=useState([]);
   const [txEdit,setTxEdit]=useState(null);
   const [fitHint,setFitHint]=useState([]);
@@ -830,13 +836,14 @@ function App(){
   const viewRef=useRef(null),boardRef=useRef(null),pickRef=useRef(null),pickTarget=useRef(null),refInput=useRef(null),tRef=useRef(null);
   const dragInfo=useRef(null),justDragged=useRef(false),live=useRef({}),handlers=useRef({});
 
+  PAPER_MM.custom={portrait:[cust.w,cust.h],landscape:[cust.w,cust.h]};FK.custom=Math.max(cust.w,cust.h)/841; /* design units stay A1-sized: long side = 841 */
   const [W,H]=dims(orient,paper),fk=FK[paper];
   const physMm=PAPER_MM[paper][orient];
   const dpiN=Number(res),rawW=Math.round(physMm[0]*dpiN/25.4),rawH=Math.round(physMm[1]*dpiN/25.4);
   const MAX_PX=150e6,capK=rawW*rawH>MAX_PX?Math.sqrt(MAX_PX/(rawW*rawH)):1; /* auto scale-down above 150 MP */
   const pxW=Math.floor(rawW*capK),pxH=Math.floor(rawH*capK),dpiEff=Math.round(dpiN*capK),mpx=pxW*pxH/1e6;
   const pxTooBig=pxW>32767||pxH>32767;
-  const paperLabel=paper+' · '+physMm[0]+' × '+physMm[1]+' mm';
+  const paperLabel=(paper==='custom'?'CUSTOM':paper)+' · '+physMm[0]+' × '+physMm[1]+' mm';
   const th=useMemo(()=>derive(theme),[theme]);
   function findMain(){
     if(mode.kind==='custom'){
@@ -939,7 +946,20 @@ function App(){
     setMode({kind:'custom',seed});setSelected(null);setEditing(null);
   }
   function shuffle(){compose(mode.kind==='custom'?mode.seed+1:1);}
+  function applyCustom(w,h){ /* live custom size in mm → same pipeline as setFormat */
+    w=clamp(Math.round(w),100,3000);h=clamp(Math.round(h),100,3000);
+    PAPER_MM.custom={portrait:[w,h],landscape:[w,h]};FK.custom=Math.max(w,h)/841;
+    const o=w>h?'landscape':'portrait',[nW,nH]=dims(o,'custom');
+    setTexts(ts=>ts.map(t=>{const tw=Math.min(t.w,nW-8);return {...t,w:tw,x:clamp(t.x/W*nW,0,Math.max(0,nW-tw)),y:clamp(t.y/H*nH,0,Math.max(0,nH-10))};}));
+    setCust({w,h});setPaper('custom');setOrient(o);
+    if(paper!=='custom'||o!==orient){
+      if(mode.kind==='preset')applyPreset(mode.id,o);
+      else if(mode.kind==='custom')compose(mode.seed,o,undefined,'custom');
+      else if(mode.kind==='ref')applyRefLayout(mode.blocks);
+    }
+  }
   function setFormat(p,o){
+    if(p==='custom'){applyCustom(cust.w,cust.h);return;}
     if(p===paper&&o===orient)return;
     const [nW,nH]=dims(o,p);
     setTexts(ts=>ts.map(t=>{const w=Math.min(t.w,nW-8);return {...t,w,x:clamp(t.x/W*nW,0,Math.max(0,nW-w)),y:clamp(t.y/H*nH,0,Math.max(0,nH-10))};}));
@@ -1550,10 +1570,11 @@ function App(){
     overlays.forEach(o=>{
       const r=scene.rects[o.id];
       const cls='hit'+(selected===o.id?' sel':'');
-      out.push(html`<div key=${o.id} className=${cls} style=${{left:pct(r.x,W),top:pct(r.y,H),width:pct(r.w,W),height:pct(r.h,H),cursor:'move',outline:(o.kind==='title'&&selected!==o.id)?'1.5px dashed rgba(98,192,214,.75)':undefined,background:o.kind==='title'?'rgba(98,192,214,.07)':undefined}}
+      out.push(html`<div key=${o.id} className=${cls} style=${{left:pct(r.x,W),top:pct(r.y,H),width:pct(r.w,W),height:pct(r.h,H),cursor:'move',zIndex:6,outline:(selected!==o.id)?'1.5px dashed rgba(98,192,214,.75)':undefined,background:'rgba(98,192,214,.07)'}}
         ...${hitProps(o.id,'overlay')}
         onDoubleClick=${()=>{if(o.kind==='title')setEditing(o.id);else if(o.kind==='scale'){const c=[100,200,300,500];patch(o.id,{den:c[(c.indexOf(o.den)+1)%c.length]});}}}
         title=${o.kind==='scale'?'더블클릭: 축척 변경 · 드래그: 이동':o.kind==='title'?'더블클릭: 수정 · 드래그: 이동':'드래그: 이동'}>
+        ${selected===o.id&&o.kind!=='title'?html`<div className="grip mini" data-handle="1" style=${{top:-28}} title="끌어서 이동" aria-label="끌어서 이동"><${Ic} n="Move" s=${13}/></div>`:null}
         ${selected===o.id?html`<div className="grip mini" data-handle="1" style=${{top:-28}} title="끌어서 이동" aria-label="끌어서 이동"><${Ic} n="Move" s=${13}/></div>`:null}
         <div className="tools" data-nodrag="1" style=${{top:-12,right:-8}}>
           <button type="button" className="mini" title="삭제" aria-label="삭제" onClick=${e=>{e.stopPropagation();removeOverlay(o.id);}}><${Ic} n="X" s=${13}/></button>
@@ -1693,7 +1714,15 @@ function App(){
     else if(ov)target={kind:'title',label:'타이틀 블록',st:ov.st||{},eff:scene.rects['eff:'+ov.id],set:o=>setOverlays(os=>os.map(x=>x.id===ov.id?{...x,st:{...(x.st||{}),...o}}:x)),del:()=>removeOverlay(ov.id)};
     else if(tb)target={kind:'title',label:'타이틀 블록',st:tb.st||{},eff:scene.rects['eff:'+tb.id],set:o=>setBoxes(bs=>bs.map(x=>x.id===tb.id?{...x,st:{...(x.st||{}),...o}}:x)),del:null};
   }
+  function renderOvBar(){
+    const o=selected&&overlays.find(x=>x.id===selected&&(x.kind==='scale'||x.kind==='north'));if(!o)return null;
+    const set=v=>setOverlays(os=>os.map(x=>x.id===o.id?{...x,...v}:x));
+    return o.kind==='scale'
+      ?html`<div className="flex items-center gap-2 text-[12px]"><span className="eyebrow">스케일 바</span>1 :<input type="number" min="1" max="10000" step="50" className="field" style=${{width:80}} value=${o.den||200} aria-label="축척 분모" onChange=${e=>set({den:clamp(parseInt(e.target.value)||200,1,10000)})}/>${[100,200,300,400,500].map(n=>html`<button key=${n} type="button" className="btn" onClick=${()=>set({den:n})}>${n}</button>`)}<span className="t-faint">${fk===1?'A1':'A0'} 실치수 기준 · 눈금 ${scaleBar(o.den||200,fk).step} m 단위</span></div>`
+      :html`<div className="flex items-center gap-2 text-[12px]"><span className="eyebrow">방위표</span><input type="range" min="0" max="360" value=${o.rot||0} aria-label="회전 각도" onChange=${e=>set({rot:+e.target.value})} onInput=${e=>set({rot:+e.target.value})}/><input type="number" min="0" max="360" className="field" style=${{width:64}} value=${o.rot||0} aria-label="회전 각도(도)" onChange=${e=>set({rot:((+e.target.value||0)%360+360)%360})}/>°<button type="button" className="btn" onClick=${()=>set({rot:0})}>0°</button></div>`;
+  }
   function renderTextBar(){
+    const ob=renderOvBar();if(ob)return ob;
     const tg=target;
     const keep=e=>{if(e.target.tagName!=='INPUT'&&e.target.tagName!=='SELECT')e.preventDefault();};
     if(!tg)return html`<div className="flex items-center gap-3 t-faint text-[11.5px]" style=${{minHeight:34}}><span className="eyebrow">텍스트 스타일</span>자유 텍스트 · 타이틀 블록 · 상단 헤더를 클릭하면 글꼴 옵션이 나타납니다</div>`;
@@ -1735,7 +1764,8 @@ function App(){
       </aside>
       <section className="flex flex-col min-h-0 gap-2.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <${Seg} label="용지 규격" value=${paper+orient} onChange=${v=>setFormat(v.slice(0,2),v.slice(2))} options=${[{v:'A1portrait',label:'A1 세로',icon:'RectangleVertical'},{v:'A1landscape',label:'A1 가로',icon:'RectangleHorizontal'},{v:'A0portrait',label:'A0 세로',icon:'RectangleVertical'},{v:'A0landscape',label:'A0 가로',icon:'RectangleHorizontal'}]}/>
+          <${Seg} label="용지 규격" value=${paper==='custom'?'custom':paper+orient} onChange=${v=>v==='custom'?setFormat('custom'):setFormat(v.slice(0,2),v.slice(2))} options=${[{v:'custom',label:'직접 입력',icon:'Ruler'},{v:'A1portrait',label:'A1 세로',icon:'RectangleVertical'},{v:'A1landscape',label:'A1 가로',icon:'RectangleHorizontal'},{v:'A0portrait',label:'A0 세로',icon:'RectangleVertical'},{v:'A0landscape',label:'A0 가로',icon:'RectangleHorizontal'}]}/>
+          ${paper==='custom'?html`<span className="flex items-center gap-1 text-[12px] t-muted">가로(mm)<${NumField} value=${cust.w} min=100 max=3000 label="판넬 가로(mm)" w=${62} onCommit=${n=>applyCustom(n,cust.h)}/>×<span>세로(mm)</span><${NumField} value=${cust.h} min=100 max=3000 label="판넬 세로(mm)" w=${62} onCommit=${n=>applyCustom(cust.w,n)}/></span>`:null}
           <label className="flex items-center gap-2 text-[12px] t-muted" htmlFor="gap">박스 간격 (Gap)<input id="gap" type="range" min="0" max="30" step="1" value=${Math.round(gap*fk)} onInput=${e=>setGap(Number(e.target.value)/fk)}/><span className="h-disp text-[12px]" style=${{width:46,whiteSpace:'nowrap',color:'var(--text)'}}>${Math.round(gap*fk)} mm</span></label>
           <label className="flex items-center gap-2 text-[12px] t-muted" htmlFor="tgap" title="제목이 있는 박스와 위쪽 박스 사이의 간격">제목 위쪽 여백<input id="tgap" type="range" min="0" max="20" step="1" value=${Math.round(titleGap*fk)} onInput=${e=>setTitleGap(Number(e.target.value)/fk)}/><span className="h-disp text-[12px]" style=${{width:46,whiteSpace:'nowrap',color:'var(--text)'}}>${Math.round(titleGap*fk)} mm</span></label>
           <label className="flex items-center gap-2 text-[12px] t-muted" htmlFor="mrg">외곽 여백 (Margin)<input id="mrg" type="range" min="0" max="40" step="1" value=${Math.min(40,Math.round(th.M*fk))} onInput=${e=>setTheme(t=>({...t,M:Number(e.target.value)/fk}))}/><span className="h-disp text-[12px]" style=${{width:46,whiteSpace:'nowrap',color:'var(--text)'}}>${Math.round(th.M*fk)} mm</span></label>
@@ -1766,7 +1796,7 @@ function App(){
         ${renderTextBar()}
         <div ref=${viewRef} className="viewport h-[78vh] lg:h-auto lg:flex-1 lg:min-h-0" onPointerDown=${e=>{if(e.target===e.currentTarget||e.target.dataset.bg){setSelected(null);setEditing(null);}}}>
           <div data-bg="1" style=${{position:'absolute',inset:0}}></div>
-          <div className="h-disp" style=${{position:'absolute',left:bl,top:bt-17,fontSize:10.5,letterSpacing:'.12em',color:'var(--faint)',textTransform:'uppercase',whiteSpace:'nowrap'}}>${paper} · ${physMm[0]} × ${physMm[1]} mm · ${orient==='portrait'?'세로':'가로'}</div>
+          <div className="h-disp" style=${{position:'absolute',left:bl,top:bt-17,fontSize:10.5,letterSpacing:'.12em',color:'var(--faint)',textTransform:'uppercase',whiteSpace:'nowrap'}}>${paper==='custom'?'CUSTOM':paper} · ${physMm[0]} × ${physMm[1]} mm · ${orient==='portrait'?'세로':'가로'}</div>
           <div ref=${boardRef} className="sheet" style=${{left:bl,top:bt,width:bw,height:bh}}>
             <svg viewBox=${'0 0 '+W+' '+H} width="100%" height="100%" style=${{display:'block'}} role="img" aria-label="A1 판넬 캔버스">${scene.items.map(renderItem)}</svg>
             ${trace.on&&ref?html`<img src=${ref.url} alt="" aria-hidden="true" draggable="false" style=${{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:trace.fit,opacity:trace.op/100,pointerEvents:'none',userSelect:'none'}}/>`:null}
